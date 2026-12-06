@@ -686,7 +686,7 @@ describe('sandbox escalation through ctx.approval', () => {
     // while its own schema carried both escalation arguments. The description
     // and the prompt must name the ONE retry the policy allows.
     const { ctx } = await setupSandboxed()
-    const schema = ctx.tools.schemas().find(item => item.name === 'pwsh')!
+    const schema = ctx.tools.getAll().find(item => item.name === 'pwsh')!
     expect(schema.description).toContain('a policy denial, not a failure')
     expect(schema.description).toContain('`sandbox_permissions`')
     expect(schema.description).toContain('`justification`')

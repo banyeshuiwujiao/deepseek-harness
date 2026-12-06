@@ -791,7 +791,7 @@ describe('sandbox escalation through the generic task producer', () => {
     // way" as "this cannot be done", and reported the operation as impossible
     // while its own schema carried both escalation arguments.
     const { ctx } = await setupSandboxed()
-    const schema = ctx.tools.schemas().find(item => item.name === 'bash')!
+    const schema = ctx.tools.getAll().find(item => item.name === 'bash')!
     expect(schema.description).toContain('a policy denial, not a failure')
     expect(schema.description).toContain('`sandbox_permissions`')
     expect(schema.description).toContain('`justification`')
