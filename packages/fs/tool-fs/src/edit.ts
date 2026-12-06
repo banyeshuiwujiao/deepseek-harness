@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-fs'
+import { escalationRetryGuidance } from '@deepseek-ai/dsh-sandbox'
 import { computeHunkDiffs, diffsFromMeta } from './diff.ts'
 import { remediateFsError } from './error.ts'
 import { mutationResult } from './mutation-result.ts'
@@ -79,7 +80,8 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController, select
     name: 'edit',
     guidance: {
       order: 'TOOL_EDIT',
-      text: 'Read a file before editing it unless you just created or edited it in this session.',
+      text: 'Read a file before editing it unless you just created or edited it in this session.'
+        + (sandbox.escalationModes.length > 0 ? ' ' + escalationRetryGuidance('operation') : ''),
       retirement: 'The edit tool is no longer available. Its guidance no longer applies.',
     },
     description: 'Edit an existing UTF-8 text file by replacing literal text.',

@@ -10,6 +10,7 @@ import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { FsWriteOutcome } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-fs'
+import { escalationRetryGuidance } from '@deepseek-ai/dsh-sandbox'
 import { computeHunkDiffs, diffsFromMeta, pathFromMeta } from './diff.ts'
 import { remediateFsError } from './error.ts'
 import { mutationResult } from './mutation-result.ts'
@@ -66,7 +67,8 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController, withE
     name: 'write',
     guidance: {
       order: 'TOOL_WRITE',
-      text: `Read an existing file before overwriting it with write${withEdit ? ' and prefer edit for targeted changes' : ''}.`,
+      text: `Read an existing file before overwriting it with write${withEdit ? ' and prefer edit for targeted changes' : ''}.`
+        + (sandbox.escalationModes.length > 0 ? ' ' + escalationRetryGuidance('operation') : ''),
       retirement: 'The write tool is no longer available. Its guidance no longer applies.',
     },
     description: 'Create or fully replace a UTF-8 text file.',
