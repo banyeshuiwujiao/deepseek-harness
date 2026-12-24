@@ -14,6 +14,20 @@ describe('fileMediaUrl', () => {
       expect(fileMediaUrl('https://host/', path)).toBeUndefined()
     },
   )
+  it.each([
+    ['/C:/work/测试 文件.png', 'C:/work/测试 文件.png'],
+    ['/e:\\work\\a.png', 'e:\\work\\a.png'],
+    ['/C:/work/a.png', 'C:/work/a.png'],
+  ])('normalizes a Windows drive path written with a leading slash %s', (path, nativePath) => {
+    const url = new URL(fileMediaUrl('https://host/tools/dsh/', path)!)
+    expect(url.pathname).toBe('/tools/dsh/api/file')
+    expect(url.searchParams.get('path')).toBe(nativePath)
+  })
+  it.each(['/work/image.png', '/C:relative.png'])(
+    'keeps a POSIX absolute path %s unchanged', (path) => {
+      expect(new URL(fileMediaUrl('https://host/', path)!).searchParams.get('path')).toBe(path)
+    },
+  )
   it.each(['dsh-app://app/', 'dsh-app://app/index.html'])(
     'serves decoded native paths through the Desktop application %s', (base) => {
       for (const path of ['/work/测试 文件#100%.png', 'C:\\work\\测试 文件.png']) {

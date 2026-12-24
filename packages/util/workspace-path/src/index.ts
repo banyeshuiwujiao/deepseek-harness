@@ -186,7 +186,12 @@ export function relativizeToCwd(text: string, cwd: string | undefined): string {
  * @returns File URL, or undefined for unsupported transports and non-absolute paths.
  */
 export function fileMediaUrl(base: string, path: string): string | undefined {
-  if ((!/^https?:/u.test(base) && !base.startsWith('dsh-app://app/')) || !isAbsoluteWorkspacePath(path)
-    || /^[/\\]{2}/u.test(path) || /[\u0000-\u001f\u007f]/u.test(path)) return undefined
-  return new URL(`api/file?path=${encodeURIComponent(path)}`, base).href
+  // Markdown authors and models sometimes spell a Windows drive path with a leading
+  // slash (`/C:/a.png`). On Windows the Host then resolves a drive-root-relative path
+  // and the read fails, so the image falls back to its alt text. Only this exact shape
+  // is rewritten; POSIX absolute paths and UNC prefixes are left untouched.
+  const nativePath = path.replace(/^\/([A-Za-z]:[\\/])/u, '$1')
+  if ((!/^https?:/u.test(base) && !base.startsWith('dsh-app://app/')) || !isAbsoluteWorkspacePath(nativePath)
+    || /^[/\\]{2}/u.test(nativePath) || /[\u0000-\u001f\u007f]/u.test(nativePath)) return undefined
+  return new URL(`api/file?path=${encodeURIComponent(nativePath)}`, base).href
 }
