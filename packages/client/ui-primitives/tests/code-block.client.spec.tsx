@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { CodeBlock as LocalizedCodeBlock } from '../src/client/markdown/CodeBlock.tsx'
 import { CODE_HIGHLIGHT_EXTENSIONS, languageForPath } from '../src/client/code-highlighting.ts'
@@ -105,8 +105,10 @@ describe('CodeBlock', () => {
     expect(contentRef.mock.lastCall?.[0]).toBeNull()
   })
 
-  it('renders the highlighted tree for TypeScript', () => {
+  it('renders the highlighted tree for TypeScript', async () => {
     const view = render(<CodeBlock code={'const a = 1\n'} lang="ts" />)
+    // Settled fences paint plain text first and gain shiki colors in idle time.
+    await waitFor(() => { expect(view.container.querySelector('pre.shiki')).not.toBeNull() })
     const pre = view.container.querySelector('pre.shiki')
     expect(pre).not.toBeNull()
     expect(pre!.textContent).toBe('const a = 1')

@@ -201,10 +201,12 @@ describe('StreamingHighlightSession', () => {
 })
 
 describe('CodeBlock streaming arm', () => {
-  it('renders the same token tree as the settled shiki HTML swap', () => {
+  it('renders the same token tree as the settled shiki HTML swap', async () => {
     const code = 'const s = `tpl\nline ${x}\n`\n'
     const streamed = render(<CodeBlock code={code} lang="ts" streaming {...LABELS} />)
     const settled = render(<CodeBlock code={code} lang="ts" {...LABELS} />)
+    // The settled arm paints plain text first and swaps in shiki output when idle.
+    await vi.waitFor(() => { expect(settled.container.querySelector('pre.shiki')).not.toBeNull() })
     expect(readPre(streamed.container)).toEqual(readPre(settled.container))
   })
 
@@ -216,6 +218,7 @@ describe('CodeBlock streaming arm', () => {
     const md = '# Heading\n**bold words** and *italic* and a [link with spaces](https://x.example) tail\n'
     const mdStreamed = render(<CodeBlock code={md} lang="md" streaming {...LABELS} />)
     const mdSettled = render(<CodeBlock code={md} lang="md" {...LABELS} />)
+    await vi.waitFor(() => { expect(mdSettled.container.querySelector('pre.shiki')).not.toBeNull() })
     const streamedTree = readPre(mdStreamed.container)
     expect(streamedTree).toEqual(readPre(mdSettled.container))
     // The settled arm really carries the styles, so the equality above cannot
@@ -227,6 +230,7 @@ describe('CodeBlock streaming arm', () => {
     const crlf = 'echo a \\\r\nb\r\nc\n'
     const crlfStreamed = render(<CodeBlock code={crlf} lang="bash" streaming {...LABELS} />)
     const crlfSettled = render(<CodeBlock code={crlf} lang="bash" {...LABELS} />)
+    await vi.waitFor(() => { expect(crlfSettled.container.querySelector('pre.shiki')).not.toBeNull() })
     expect(readPre(crlfStreamed.container)).toEqual(readPre(crlfSettled.container))
   })
 

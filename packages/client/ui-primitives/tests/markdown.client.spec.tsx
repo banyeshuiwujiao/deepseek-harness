@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JsonBlock, MarkdownText } from './markdown-test-components.tsx'
 import { LinkIconMedium, MarkdownDelegateProvider } from '../src/client/index.ts'
@@ -8,7 +8,7 @@ import { cjkFriendlyStrong } from '../src/client/markdown/cjkFriendlyStrong.ts'
 afterEach(cleanup)
 
 describe('MarkdownText', () => {
-  it('renders CommonMark and GFM elements as semantic DOM', () => {
+  it('renders CommonMark and GFM elements as semantic DOM', async () => {
     const markdown = [
       '# Heading',
       '',
@@ -52,7 +52,8 @@ describe('MarkdownText', () => {
     expect(container.querySelector('hr')).not.toBeNull()
     expect(container.querySelector('pre code')?.textContent).toContain('const answer = 42')
     // The ts fence routed through the shared CodeBlock: shiki token spans + banner.
-    expect(container.querySelector('pre.shiki')).not.toBeNull()
+    // Settled fences gain their token spans in idle time, after the plain paint.
+    await waitFor(() => { expect(container.querySelector('pre.shiki')).not.toBeNull() })
     expect(screen.getByText('ts')).toBeTruthy()
     expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
     expect(container.querySelector('br')).not.toBeNull()

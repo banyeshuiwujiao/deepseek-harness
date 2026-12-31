@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import clsx from 'clsx'
 import { writeClipboard } from '../clipboard.ts'
@@ -67,6 +67,61 @@ const SHIKI_PRE_PROPS = {
 
 /** Completed-line group size; React reconciles groups while the DOM remains line-for-line identical. */
 const STREAMING_LINE_GROUP_SIZE = 32
+
+/**
+ * Highlighted HTML of settled fences, keyed by grammar hint and exact source.
+ *
+ * A Session switch unmounts the previous transcript and mounts it again on the
+ * way back, so every settled fence would otherwise re-run shiki over text that
+ * was already tokenized. The cache is bounded and append-tolerant: clearing it
+ * only costs one re-tokenization per visible fence.
+ */
+const SETTLED_HTML: Map<string, string> = new Map()
+const SETTLED_HTML_LIMIT = 400
+
+/**
+ * Resolve one visible settled fence's highlighted HTML without blocking the
+ * render that mounts it: a cached answer is used immediately, and a miss is
+ * tokenized in idle time (activating the viewport gate was already deferred,
+ * but the tokenization inside that activation still landed on the main thread).
+ * @param enabled - whether this fence draws highlighted output at all.
+ * @param code - trimmed source text.
+ * @param lang - grammar hint.
+ * @param loaded - grammar registry generation; a change retries a miss.
+ * @returns highlighted HTML, or undefined while the fence paints plain text.
+ */
+function useSettledHighlight(enabled: boolean, code: string, lang: string | undefined, loaded: number): string | undefined {
+  const key = enabled ? `${lang ?? ''}\u0000${code}` : undefined
+  const [resolved, setResolved] = useState<{ readonly key: string; readonly html: string | undefined } | undefined>(undefined)
+  useEffect(() => {
+    if (key === undefined) return
+    const cached = SETTLED_HTML.get(key)
+    if (cached !== undefined) {
+      setResolved({ key, html: cached })
+      return
+    }
+    let cancelled = false
+    const tokenize = (): void => {
+      if (cancelled) return
+      const html = highlightToHtml(code, lang)
+      // An unloaded lazy grammar reports undefined; only a real answer is cached,
+      // so the `loaded` dependency retries the miss once the grammar registers.
+      if (html !== undefined) {
+        if (SETTLED_HTML.size >= SETTLED_HTML_LIMIT) SETTLED_HTML.clear()
+        SETTLED_HTML.set(key, html)
+      }
+      setResolved({ key, html })
+    }
+    const idle = typeof requestIdleCallback === 'function'
+    const handle: number = idle ? requestIdleCallback(tokenize, { timeout: 400 }) : setTimeout(tokenize, 0)
+    return () => {
+      cancelled = true
+      if (idle) cancelIdleCallback(handle)
+      else clearTimeout(handle)
+    }
+  }, [key, code, lang, loaded])
+  return resolved !== undefined && resolved.key === key ? resolved.html : undefined
+}
 
 /** Line class per row kind; context rows keep the block's default ink. */
 const DIFF_ROW_CLASS: Record<DiffRow['kind'], string | undefined> = {
@@ -219,11 +274,13 @@ export function CodeBlock({
     }
     return body
   }, [streaming, highlighting, diffRows, trimmed, lang, loaded])
-  const html = useMemo(
-    () => (diffRows === undefined && highlighting && streaming !== true && streamedBody === undefined
-      ? highlightToHtml(trimmed, lang)
-      : undefined),
-    [diffRows, streaming, highlighting, streamedBody, trimmed, lang, loaded],
+  // Settled fences paint their plain text first and gain colors in idle time, so
+  // mounting (or switching back to) a transcript never waits on shiki.
+  const html = useSettledHighlight(
+    diffRows === undefined && highlighting && streaming !== true && streamedBody === undefined,
+    trimmed,
+    lang,
+    loaded,
   )
   const [copied, setCopied] = useState(false)
   const [localWrapped, setWrapped] = useState(true)
