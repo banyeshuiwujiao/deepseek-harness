@@ -9,6 +9,22 @@ const CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/
 const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 
 /**
+ * Endpoint tails whose handlers only read Host state. A phone boot mounts many
+ * UI plugins at once and several of them ask the same question (`models/catalog`,
+ * `web/listProviders`, `credentials/describe`, `agentPresets/list`); concurrent
+ * identical asks share one round trip. Anything that mutates is deliberately
+ * excluded, because collapsing two writes would drop an action.
+ */
+const READ_ONLY_ENDPOINT_TAILS: ReadonlySet<string> = new Set([
+  'list', 'describe', 'catalog', 'status', 'inventory', 'snapshot', 'preview',
+])
+
+/** Whether one endpoint may share an in-flight response with an identical request. */
+function isReadOnlyEndpoint(endpoint: string): boolean {
+  return READ_ONLY_ENDPOINT_TAILS.has(endpoint.slice(endpoint.lastIndexOf('/') + 1))
+}
+
+/**
  * Transport this caller posts through; same signature as the global `fetch`.
  * Receives the document-relative route so a carrier resolves it against its own base.
  */
@@ -30,40 +46,75 @@ export type RpcStreamOpen = (
  */
 export function createWebConnectionRpc(doFetch?: RpcFetch, openStream?: RpcStreamOpen): ClientConnectionRpc {
   const send: RpcFetch = doFetch ?? ((input, init) => globalThis.fetch(input, init))
+  /** Read-only dispatches still in flight, keyed by target and payload. */
+  const inFlight = new Map<string, Promise<ConnectionRpcResult<unknown>>>()
+
+  /** Post one request envelope and validate its correlated response. */
+  async function dispatch(
+    channel: string,
+    endpoint: string,
+    payload: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<ConnectionRpcResult<unknown>> {
+    const rpcId = brandString<RpcIdType>(randomUuid())
+    const message: ClientRequest = {
+      type: 'client-request',
+      rpcId,
+      method: endpoint,
+      payload,
+    }
+    // The channel key is absolute; a page posts the document-relative form, and
+    // a carrier that resolves against the Host root accepts the same form.
+    const route = `${channel}/${endpoint}`.slice(1)
+    const response = await send(
+      route,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(message),
+        ...signal === undefined ? {} : { signal },
+      },
+    )
+    if (!response.ok) {
+      throw new Error(`transport failure for ${channel}/${endpoint}: HTTP ${response.status}`)
+    }
+    const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    const full = mediaType === 'multipart/form-data'
+      ? await parseBinaryResponse(response)
+      : parseConnectionResponse(await response.json())
+    if (full.rpcId !== rpcId) {
+      throw new Error(`rpcId mismatch for ${endpoint}: sent ${rpcId}, got ${full.rpcId}`)
+    }
+    return full.result
+  }
+
   return {
     async call(channel, endpoint, payload, signal) {
       assertTarget(channel, endpoint)
-      const rpcId = brandString<RpcIdType>(randomUuid())
-      const message: ClientRequest = {
-        type: 'client-request',
-        rpcId,
-        method: endpoint,
-        payload,
-      }
-      // The channel key is absolute; a page posts the document-relative form, and
-      // a carrier that resolves against the Host root accepts the same form.
-      const route = `${channel}/${endpoint}`.slice(1)
-      const response = await send(
-        route,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(message),
-          ...signal === undefined ? {} : { signal },
-        },
-      )
-      if (!response.ok) {
-        throw new Error(`transport failure for ${channel}/${endpoint}: HTTP ${response.status}`)
-      }
-      const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-      const full = mediaType === 'multipart/form-data'
-        ? await parseBinaryResponse(response)
-        : parseConnectionResponse(await response.json())
       signal?.throwIfAborted()
-      if (full.rpcId !== rpcId) {
-        throw new Error(`rpcId mismatch for ${endpoint}: sent ${rpcId}, got ${full.rpcId}`)
+      const shareKey = isReadOnlyEndpoint(endpoint)
+        ? `${channel}\u0000${endpoint}\u0000${JSON.stringify(payload) ?? ''}`
+        : undefined
+      if (shareKey === undefined) {
+        const result = await dispatch(channel, endpoint, payload, signal)
+        signal?.throwIfAborted()
+        return result
       }
-      return full.result
+      const pending = inFlight.get(shareKey)
+      if (pending !== undefined) {
+        // A shared dispatch runs without any caller's signal, so each waiter
+        // observes its own cancellation instead of a neighbour's.
+        const result = await pending
+        signal?.throwIfAborted()
+        return result
+      }
+      const shared = dispatch(channel, endpoint, payload, undefined).finally(() => {
+        if (inFlight.get(shareKey) === shared) inFlight.delete(shareKey)
+      })
+      inFlight.set(shareKey, shared)
+      const result = await shared
+      signal?.throwIfAborted()
+      return result
     },
     ...openStream === undefined ? {} : {
       open(channel, endpoint, payload, signal, uplink) {

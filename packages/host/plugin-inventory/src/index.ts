@@ -52,14 +52,23 @@ const FIBER_PHASE = {
 export class PluginInventoryGateway extends TypertRemoteService {
   static inject = ['loader']
 
+  /**
+   * In-flight read shared by concurrent callers. A phone boots several consumers
+   * at once (computer-use mount and its action rows, the plugin manager tab) and
+   * each inventory read walks every entry through package metadata on disk, so
+   * identical simultaneous asks should cost one walk. A later sequential call
+   * still reads the Loader again, preserving per-call freshness.
+   */
+  private pending: Promise<PluginInventorySnapshot> | undefined
+
   constructor(ctx: Context) {
     super(ctx, 'pluginInventory')
   }
 
   /**
-   * Read the Loader directly on every call. Cordis's internal plugin/status
-   * events already maintain Entry.fiber and Fiber.state, so a second cache
-   * would only add another lifecycle truth to keep synchronized.
+   * Read the Loader on every call. Cordis's internal plugin/status events already
+   * maintain Entry.fiber and Fiber.state, so a second cache would only add another
+   * lifecycle truth to keep synchronized; only an overlapping read is shared.
    *
    * When an agent-preset roster is composed, the snapshot also carries each
    * preset's composition rows, because those rows — not the Loader's own
@@ -70,7 +79,16 @@ export class PluginInventoryGateway extends TypertRemoteService {
    */
   @Remote('list')
   async list(): Promise<PluginInventorySnapshot> {
-    return readPluginInventory(this.ctx, (specifier, parentURL) => this.ctx.get('pluginPackages')?.metaOf(specifier, parentURL))
+    if (this.pending !== undefined) return this.pending
+    const read = readPluginInventory(
+      this.ctx,
+      (specifier, parentURL) => this.ctx.get('pluginPackages')?.metaOf(specifier, parentURL),
+    )
+    const shared: Promise<PluginInventorySnapshot> = read.finally(() => {
+      if (this.pending === shared) this.pending = undefined
+    })
+    this.pending = shared
+    return shared
   }
 }
 
