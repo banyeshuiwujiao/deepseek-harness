@@ -228,8 +228,11 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       && Number.isFinite(failure.providerRetryAfterMs)
       && failure.providerRetryAfterMs > 0) {
       if (failure.providerRetryAfterMs > policy.maxDelayMs) {
-        if (policy.mode === 'normal') return next()
-        delayMs = localDelay(policy, retry, random)
+        // Over-cap instructions are backoff requests, not refusals: normal mode
+        // waits its own ceiling and tries again, so a cloud rate limit that
+        // asks for 60 s never ends the turn. Always mode keeps local jittered
+        // backoff, which is capped by the same ceiling anyway.
+        delayMs = policy.mode === 'normal' ? policy.maxDelayMs : localDelay(policy, retry, random)
       } else {
         delayMs = failure.providerRetryAfterMs
       }

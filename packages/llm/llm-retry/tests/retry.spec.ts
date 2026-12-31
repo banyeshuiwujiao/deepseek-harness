@@ -397,7 +397,7 @@ describe('provider-routed retry policy', () => {
     expect(adapter.requests).toHaveLength(2)
   })
 
-  it('uses a bounded provider Retry-After verbatim and delegates an over-cap instruction', async () => {
+  it('uses a bounded provider Retry-After verbatim and clamps an over-cap instruction', async () => {
     vi.useFakeTimers()
     const accepted = new ScriptedAdapter([
       new LlmError('wait', 'RATE_LIMIT', { providerRetryAfterMs: 2_000 }),
@@ -416,16 +416,19 @@ describe('provider-routed retry policy', () => {
     expect(accepted.requests).toHaveLength(2)
 
     await context.fiber.dispose()
-    const rejected = new ScriptedAdapter([
-      new LlmError('wait too long', 'RATE_LIMIT', { providerRetryAfterMs: 10_001 }),
+    const clamped = new ScriptedAdapter([
+      new LlmError('wait too long', 'RATE_LIMIT', { providerRetryAfterMs: 600_000 }),
+      textResponse('done'),
     ])
-    ;({ ctx: context } = await harness(rejected))
-    const rejectedAgent = await context.agentLoop.create(brandString<SessionId>('retry-after-rejected'), { provider: 'mock', model: 'mock' })
-    const rejectedIdle = waitForIdle(context, rejectedAgent)
-    rejectedAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
-    await rejectedIdle
-    expect(rejected.requests).toHaveLength(1)
-    expect(rejectedAgent.session.snapshotEvents().some(event => event.type === 'llm/retry')).toBe(false)
+    ;({ ctx: context } = await harness(clamped, { mock: normalConfig({ backoff: { maxDelayMs: 90_000 } }) }))
+    const clampedAgent = await context.agentLoop.create(brandString<SessionId>('retry-after-clamped'), { provider: 'mock', model: 'mock' })
+    const clampedRetry = waitForRetry(context, clampedAgent, 1)
+    const clampedIdle = waitForIdle(context, clampedAgent)
+    clampedAgent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    expect((await clampedRetry).data.delayMs).toBe(90_000)
+    await vi.advanceTimersByTimeAsync(90_000)
+    await clampedIdle
+    expect(clamped.requests).toHaveLength(2)
   })
 
   it('uses local jittered backoff when always mode receives an over-cap Retry-After', async () => {

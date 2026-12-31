@@ -14,7 +14,10 @@ import type { BuiltinLlmFailureCode } from './error.ts'
 
 const DEFAULT_MAX_RETRIES = 5
 const DEFAULT_INITIAL_DELAY_MS = 500
-const DEFAULT_MAX_DELAY_MS = 10_000
+// Cloud gateways answer a rate limit with `Retry-After: 60` often enough that a
+// 10 s ceiling turns every such limit into an ended turn. 90 s accepts the usual
+// 60 s instruction verbatim and still bounds how long one retry may wait.
+const DEFAULT_MAX_DELAY_MS = 90_000
 const DEFAULT_JITTER_RATIO = 0.1
 const DEFAULT_RETRYABLE_CODES: readonly BuiltinLlmFailureCode[] = Object.freeze([
   EMPTY_RESPONSE_CODE,
